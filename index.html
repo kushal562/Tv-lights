@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TV light phone test</title>
+<meta name="claude:search" content="A phone test app for TV ambient light. The phone camera watches a TV, the person drags four dots onto the screen corners, and the page shows the colours an LED strip would get along each edge. On a normal web address in Chrome for Android it can also send one colour at a time over Bluetooth to a Mr. Star LED strip. Dark plum page with yellow controls. Also: ambilight proof of concept.">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#2b1728;--deep:#1d0e1b;--lift:#43263e;--ink:#fdf0e8;--soft:#dcbfcb;--key:#ffd23f;--bad:#ff9a8c;--ok:#8fe3b0}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1100px;margin:auto;padding:18px 16px 40px;display:grid;gap:26px 32px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){main{grid-template-columns:repeat(2,minmax(0,1fr))}header{grid-column:1/-1}}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.05;font-weight:600;margin:0 0 6px}
+h2{font-size:20px;font-weight:600;margin:0 0 8px}
+p{margin:8px 0;max-width:62ch}
+.soft{color:var(--soft);font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button,select{font:500 16px/1.2 Rubik,system-ui,sans-serif;min-height:44px;padding:8px 14px;border:0;border-radius:10px;background:var(--lift);color:var(--ink);cursor:pointer}
+button.main,button[aria-pressed=true]{background:var(--key);color:#2b1728}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+label{display:block;margin-top:14px}
+input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--key);display:block}
+canvas{display:block;width:100%;border-radius:12px;background:#000}
+#cam{touch-action:none;border-radius:0}
+#camwrap{margin-inline:-16px}
+@media(min-width:640px){#camwrap{margin-inline:0}#cam{border-radius:12px}}
+.msg{min-height:24px;font-weight:500}
+#now{display:flex;align-items:center;gap:12px;margin-top:12px}
+#now i{width:64px;height:44px;border-radius:10px;flex:none;background:#000}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Test the TV light with your phone</h1><p class="soft">Phone camera reads the TV. The preview shows what every LED would do. Your real strip can follow one colour at a time.</p></header>
+<section>
+<h2>Point the camera and mark the TV</h2>
+<div id="camwrap"><canvas id="cam" aria-label="Camera picture. Drag the four yellow dots onto the TV corners."></canvas></div>
+<p id="cmsg" class="msg" aria-live="polite">This is a demo picture. Start the camera to use your TV.</p>
+<div class="row"><button id="start" class="main">Start camera</button><button id="lens" hidden>Switch lens</button><button id="lock" aria-pressed="false" hidden>Lock brightness</button><button id="reset">Reset corners</button></div>
+<div id="zw" hidden><label for="zoom">Zoom (lowest is widest)</label><input id="zoom" type="range"></div>
+<p class="soft">Put the phone sideways on the slab's front edge. Drag each yellow dot onto a corner of the TV picture.</p>
+</section>
+<section>
+<h2>What all the LEDs would do</h2>
+<canvas id="led" aria-label="Preview of the TV with coloured light around it"></canvas>
+<p class="soft">This is the final effect with the ESP32 wired in. 122 LEDs, each with its own colour.</p>
+<label for="smooth">Smoothness</label><input id="smooth" type="range" min="1" max="10" value="5">
+</section>
+<section>
+<h2>Your real strip</h2>
+<p class="soft">Close the Mr. Star app first, because the strip usually accepts one connection. Then switch the strip on.</p>
+<p id="bmsg" class="msg" aria-live="polite">Not connected.</p>
+<div class="row"><button id="bt" class="main">Connect strip</button><button id="go" aria-pressed="false" disabled>Follow the TV</button></div>
+<div class="row" id="quick"><button data-c="0" disabled>Red</button><button data-c="120" disabled>Green</button><button data-c="240" disabled>Blue</button></div>
+<label for="edge">Strip follows</label><select id="edge"><option value="main">Main colour of the whole screen</option><option value="all">Average of all edges</option><option value="0">Right edge</option><option value="1">Bottom edge</option><option value="2">Left edge</option><option value="3">Top edge</option></select>
+<label for="bri">Maximum brightness</label><input id="bri" type="range" min="10" max="100" value="60">
+<div id="now"><i id="sw"></i><span id="nt" class="soft">Colour for the strip</span></div>
+</section>
+<section>
+<h2>If the strip does not react</h2>
+<p>Try Red, Green and Blue first. If those do nothing, switch the command type and try again.</p>
+<div class="row"><button id="mode" aria-pressed="false">Use music command</button></div>
+<p class="soft">Only on, colour and brightness commands are sent. The pixel count and colour order saved in your strip are never changed. The camera picture stays on this device.</p>
+</section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),cam=$('cam'),cg=cam.getContext('2d'),lc=$('led'),lg=lc.getContext('2d');
+const vid=document.createElement('video');vid.playsInline=true;vid.muted=true;
+const src=document.createElement('canvas'),sg=src.getContext('2d',{willReadFrequently:true});src.width=192;src.height=144;
+const DEF=[[.2,.24],[.8,.24],[.88,.74],[.12,.74]];let Q=DEF.map(q=>[...q]),live=false,track=null,ids=[],cur=0;
+try{const q=JSON.parse(localStorage.getItem('tvq'));if(q?.length===4&&q.flat().every(Number.isFinite))Q=q}catch{}
+const keep=()=>{try{localStorage.setItem('tvq',JSON.stringify(Q))}catch{}};
+/* map screen position u,v (0 to 1) to the camera picture through the four corners */
+let HM=null;function solve(q){const[a,b,c,d]=q,dx1=b[0]-c[0],dx2=d[0]-c[0],dx3=a[0]-b[0]+c[0]-d[0],dy1=b[1]-c[1],dy2=d[1]-c[1],dy3=a[1]-b[1]+c[1]-d[1],D=dx1*dy2-dx2*dy1||1e-9,g=(dx3*dy2-dx2*dy3)/D,h=(dx1*dy3-dx3*dy1)/D;return[b[0]-a[0]+g*b[0],d[0]-a[0]+h*d[0],a[0],b[1]-a[1]+g*b[1],d[1]-a[1]+h*d[1],a[1],g,h]}
+const at=(u,v)=>{const m=HM,w=m[6]*u+m[7]*v+1;return[(m[0]*u+m[1]*v+m[2])/w,(m[3]*u+m[4]*v+m[5])/w]};
+let px=null;function pick(u,v){const[x,y]=at(u,v),X=Math.round(x*(src.width-1)),Y=Math.round(y*(src.height-1));if(X<0||Y<0||X>=src.width||Y>=src.height)return null;const i=(Y*src.width+X)*4;return[px[i],px[i+1],px[i+2]]}
+/* LED positions, clockwise from the top right corner */
+const W=122,H=68.5,N=122,per=2*(W+H),L=[];for(let i=0;i<N;i++){let d=(i+.5)/N*per,u,v,s;if(d<H){u=1;v=d/H;s=0}else if((d-=H)<W){u=1-d/W;v=1;s=1}else if((d-=W)<H){u=0;v=1-d/H;s=2}else{d-=H;u=d/W;v=0;s=3}L.push({u,v,s,c:[20,14,18]})}
+/* demo picture until the camera starts */
+const tv=document.createElement('canvas');tv.width=96;tv.height=54;const tg=tv.getContext('2d');
+function demo(t){const g=tg.createLinearGradient(0,0,96,0),h=t*30;[0,.33,.66,1].forEach((s,i)=>g.addColorStop(s,`hsl(${h+i*85} 95% 52%)`));tg.fillStyle=g;tg.fillRect(0,0,96,54);tg.fillStyle='#fff8';tg.beginPath();tg.arc(48+Math.sin(t)*30,27+Math.cos(t*1.3)*14,7,0,7);tg.fill();
+ const w=src.width,h2=src.height;sg.fillStyle='#4d3946';sg.fillRect(0,0,w,h2);sg.fillStyle='#1a1016';sg.fillRect(0,h2*.86,w,h2);const save=HM;HM=solve(DEF);const p=(u,v)=>{const q=at(u,v);return[q[0]*w,q[1]*h2]};sg.fillStyle='#050305';sg.beginPath();[[-.02,-.03],[1.02,-.03],[1.02,1.03],[-.02,1.03]].forEach((q,i)=>i?sg.lineTo(...p(...q)):sg.moveTo(...p(...q)));sg.fill();const im=tg.getImageData(0,0,96,54).data;for(let j=0;j<18;j++)for(let i=0;i<32;i++){const k=((j*3+1)*96+i*3+1)*4;sg.fillStyle=`rgb(${im[k]},${im[k+1]},${im[k+2]})`;sg.beginPath();[[i,j],[i+1.1,j],[i+1.1,j+1.1],[i,j+1.1]].forEach((q,n)=>{const r=p(Math.min(1,q[0]/32),Math.min(1,q[1]/18));n?sg.lineTo(...r):sg.moveTo(...r)});sg.fill()}HM=save}
+function fit(c,ar){const d=Math.min(devicePixelRatio||1,2),w=Math.round(c.clientWidth*d),h=Math.round(w/ar);if(c.width!==w||c.height!==h){c.width=w;c.height=h}return d}
+/* main colour: the colour that covers the most screen wins; slot 24 is white and grey */
+let hold=-1;function mainColour(){const n=new Float32Array(25),R=new Float32Array(25),G=new Float32Array(25),B=new Float32Array(25);let all=0,dark=0;for(let j=0;j<18;j++)for(let i=0;i<32;i++){const p=pick((i+.5)/32,(j+.5)/18);if(!p)continue;all++;const[r,g,b]=p,m=Math.max(r,g,b),c=m-Math.min(r,g,b);if(m<34){dark++;continue}let k=24;if(c/m>.22)k=Math.floor((m===r?((g-b)/c+6)%6:m===g?(b-r)/c+2:(r-g)/c+4)*4+.5)%24;n[k]++;R[k]+=r;G[k]+=g;B[k]+=b}
+ const near=k=>k===24?[24]:[(k+23)%24,k,(k+1)%24],tot=k=>near(k).reduce((a,j)=>a+n[j],0);let best=24;for(let k=0;k<24;k++)if(tot(k)>tot(best)||(best<24&&tot(k)===tot(best)&&n[k]>n[best]))best=k;if(hold>=0&&tot(hold)>0&&tot(best)<tot(hold)*1.15)best=hold;hold=best;const t=tot(best);if(!t||dark>all*.97)return[0,0,0];let r=0,g=0,b=0;for(const j of near(best)){r+=R[j];g+=G[j];b+=B[j]}return[r/t,g/t,b/t]}
+let mc=[0,0,0];
+function average(){const e=$('edge').value;if(e==='main')return mc;let r=0,g=0,b=0,n=0;for(const l of L)if(e==='all'||+e===l.s){/* vivid LEDs count more, so grey areas do not wash the colour out */const m=Math.max(...l.c),k=.15+(m-Math.min(...l.c))/255;r+=l.c[0]*k;g+=l.c[1]*k;b+=l.c[2]*k;n+=k}return n?[r/n,g/n,b/n]:[0,0,0]}
+function hsv([r,g,b]){const m=Math.max(r,g,b),d=m-Math.min(r,g,b);let h=0;if(d)h=m===r?((g-b)/d+6)%6:m===g?(b-r)/d+2:(r-g)/d+4;return[Math.round(h*60)%360,m?d/m:0,m/255]}
+/* Mr. Star strip: BC op length data 55 */
+let dev=null,ch=null,busy=false,follow=false,sentC='',sentB=-1,lastT=0,music=false;
+const u16=v=>[v>>8&255,v&255],pack=(op,a)=>new Uint8Array([0xbc,op,a.length,...a,0x55]);
+async function send(b){if(!ch)return false;try{if(ch.writeValueWithoutResponse&&ch.properties.writeWithoutResponse)await ch.writeValueWithoutResponse(b);else await ch.writeValueWithResponse(b);return true}catch(e){$('bmsg').textContent='Sending failed: '+e.message;return false}}
+const colour=(h,s)=>send(pack(music?9:4,[...u16(h),...u16(Math.round(s*1000)),0,0])),bright=v=>send(pack(5,[...u16(Math.round(v*1000)),0,0,0,0]));
+function state(on){for(const b of[$('go'),...$('quick').children])b.disabled=!on;$('bt').textContent=on?'Disconnect':'Connect strip';if(!on){follow=false;$('go').setAttribute('aria-pressed',false)}}
+function lost(){ch=null;state(false);$('bmsg').textContent='Strip disconnected.'}
+async function connect(){if(ch){dev.gatt.disconnect();return}
+ if(!navigator.bluetooth){$('bmsg').textContent=self!==top||/claude/.test(location.hostname)?'Bluetooth is blocked on this page. Put this file on your own web address and open it in Chrome on Android.':'This browser has no web Bluetooth. Use Chrome on Android, or Chrome on a laptop with Bluetooth.';return}
+ try{$('bmsg').textContent='Choose GATT--DEMO in the list.';const f=[{services:[0x2022]},{namePrefix:'GATT'},{namePrefix:'MR'}];dev=await navigator.bluetooth.requestDevice({filters:f,optionalServices:[0xfff0]});dev.addEventListener('gattserverdisconnected',lost);$('bmsg').textContent='Connecting…';const s=await(await dev.gatt.connect()).getPrimaryService(0xfff0);ch=await s.getCharacteristic(0xfff3);state(true);sentC='';sentB=-1;await send(pack(1,[1]));$('bmsg').textContent='Connected. Try Red, Green and Blue.'}
+ catch(e){ch=null;state(false);$('bmsg').textContent=e.name==='NotFoundError'?'No strip chosen. Check that it is on, Mr. Star is closed, and phone location is on.':'Could not connect: '+e.message}}
+async function push(now){if(!follow||!ch||busy||now-lastT<180)return;lastT=now;const[h,s,v]=hsv(average()),S=Math.min(1,s*1.35),c=`${Math.round(h/4)}|${Math.round(S*25)}`,b=Math.max(.1,Math.min(1,v*1.2)*$('bri').value/100);busy=true;try{if(Math.abs(b-sentB)>.05&&await bright(b))sentB=b;if(c!==sentC&&await colour(h,S))sentC=c}finally{busy=false}}
+/* camera */
+async function open(id){track?.stop();const v={width:{ideal:640},height:{ideal:480},frameRate:{ideal:30}};if(id)v.deviceId={exact:id};else v.facingMode='environment';const st=await navigator.mediaDevices.getUserMedia({video:v});track=st.getVideoTracks()[0];vid.srcObject=st;await vid.play();live=true;
+ const cap=track.getCapabilities?.()||{},set=track.getSettings?.()||{};$('zw').hidden=!cap.zoom;if(cap.zoom){const z=$('zoom');z.min=cap.zoom.min;z.max=Math.min(cap.zoom.max,3);z.step=cap.zoom.step||.1;z.value=cap.zoom.min;track.applyConstraints({advanced:[{zoom:cap.zoom.min}]}).catch(()=>{})}
+ $('lock').hidden=!cap.exposureMode?.includes('manual');$('lock').setAttribute('aria-pressed',false);
+ ids=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&!/front|user/i.test(d.label)).map(d=>d.deviceId);cur=Math.max(0,ids.indexOf(set.deviceId));$('lens').hidden=ids.length<2;$('start').hidden=true;$('cmsg').textContent='Camera on. Drag the dots onto the TV corners.';try{await navigator.wakeLock?.request('screen')}catch{}}
+const fail=e=>{$('start').hidden=false;$('cmsg').textContent=e.name==='NotAllowedError'?'Camera permission was refused. Allow it in the browser settings, then try again.':'The camera did not start: '+(e.message||e.name||'not available here')};
+$('start').onclick=()=>open().catch(fail);$('lens').onclick=()=>{cur=(cur+1)%ids.length;open(ids[cur]).catch(fail)};
+$('zoom').oninput=e=>track?.applyConstraints({advanced:[{zoom:+e.target.value}]}).catch(()=>{});
+$('lock').onclick=async e=>{const on=e.target.getAttribute('aria-pressed')!=='true',cap=track.getCapabilities(),s=track.getSettings(),a={exposureMode:on?'manual':'continuous'};if(on&&s.exposureTime)a.exposureTime=s.exposureTime;const w=cap.whiteBalanceMode;if(w?.includes(on?'manual':'continuous'))a.whiteBalanceMode=on?'manual':'continuous';try{await track.applyConstraints({advanced:[a]});e.target.setAttribute('aria-pressed',on)}catch{$('cmsg').textContent='This phone does not allow the brightness lock.'}};
+$('reset').onclick=()=>{Q=DEF.map(q=>[...q]);keep()};
+let drag=-1;const pos=e=>{const r=cam.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]};
+cam.onpointerdown=e=>{const p=pos(e),a=cam.clientWidth/cam.clientHeight;let b=.16;drag=-1;Q.forEach((q,i)=>{const d=Math.hypot(q[0]-p[0],(q[1]-p[1])/a);if(d<b){b=d;drag=i}});if(drag>=0)cam.setPointerCapture(e.pointerId)};
+cam.onpointermove=e=>{if(drag<0)return;const p=pos(e);Q[drag]=p.map(v=>Math.max(0,Math.min(1,v)))};cam.onpointerup=cam.onpointercancel=()=>{if(drag>=0)keep();drag=-1};
+$('bt').onclick=connect;$('go').onclick=()=>{follow=!follow;sentC='';sentB=-1;$('go').setAttribute('aria-pressed',follow);$('bmsg').textContent=follow?'Following the TV.':'Connected.'};
+$('quick').onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;follow=false;$('go').setAttribute('aria-pressed',false);busy=true;await bright($('bri').value/100);await colour(+b.dataset.c,1);busy=false};
+$('mode').onclick=e=>{music=!music;e.target.setAttribute('aria-pressed',music);sentC=''};
+let last=0;function frame(now){requestAnimationFrame(frame);if(now-last<38)return;last=now;
+ if(live&&vid.videoWidth){const a=vid.videoWidth/vid.videoHeight,w=a>1?192:Math.round(192*a),h=a>1?Math.round(192/a):192;if(src.width!==w||src.height!==h){src.width=w;src.height=h}sg.drawImage(vid,0,0,w,h)}else demo(now/1000);
+ px=sg.getImageData(0,0,src.width,src.height).data;HM=solve(Q);const k=.75-$('smooth').value*.065;
+ for(const l of L){let r=0,g=0,b=0,n=0;for(const d of[.02,.06,.1,.14])for(const o of[-.015,.015]){let u=l.u,v=l.v;if(l.s===0){u=1-d;v+=o}else if(l.s===1){v=1-d;u+=o}else if(l.s===2){u=d;v+=o}else{v=d;u+=o}const c=pick(Math.max(.01,Math.min(.99,u)),Math.max(.01,Math.min(.99,v)));if(c){r+=c[0];g+=c[1];b+=c[2];n++}}if(n){l.c[0]+=(r/n-l.c[0])*k;l.c[1]+=(g/n-l.c[1])*k;l.c[2]+=(b/n-l.c[2])*k}}
+ /* camera picture with corners */
+ const d=fit(cam,src.width/src.height),w=cam.width,h=cam.height;cg.drawImage(live?vid:src,0,0,w,h);cg.fillStyle='#1d0e1b99';cg.beginPath();cg.rect(0,0,w,h);Q.forEach((q,i)=>i?cg.lineTo(q[0]*w,q[1]*h):cg.moveTo(q[0]*w,q[1]*h));cg.closePath();cg.fill('evenodd');cg.strokeStyle='#ffd23f';cg.lineWidth=2.5*d;cg.beginPath();Q.forEach((q,i)=>i?cg.lineTo(q[0]*w,q[1]*h):cg.moveTo(q[0]*w,q[1]*h));cg.closePath();cg.stroke();Q.forEach((q,i)=>{cg.beginPath();cg.arc(q[0]*w,q[1]*h,(i===drag?16:11)*d,0,7);cg.fillStyle=i===drag?'#ffd23f55':'#ffd23f';cg.fill();cg.stroke()});
+ /* LED preview */
+ fit(lc,16/10.5);const X=lc.width,Y=lc.height,tw=X*.7,th=tw*H/W,x0=(X-tw)/2,y0=(Y-th)/2;lg.globalCompositeOperation='source-over';lg.fillStyle='#100a0f';lg.fillRect(0,0,X,Y);lg.globalCompositeOperation='lighter';L.forEach((l,i)=>{if(i%2)return;const x=x0+l.u*tw,y=y0+l.v*th,R=X*.13,g=lg.createRadialGradient(x,y,0,x,y,R),c=l.c.map(Math.round);g.addColorStop(0,`rgba(${c},.34)`);g.addColorStop(1,`rgba(${c},0)`);lg.fillStyle=g;lg.fillRect(x-R,y-R,2*R,2*R)});lg.globalCompositeOperation='source-over';for(let j=0;j<18;j++)for(let i=0;i<32;i++){const c=pick((i+.5)/32,(j+.5)/18)||[0,0,0];lg.fillStyle=`rgb(${c})`;lg.fillRect(Math.floor(x0+i*tw/32),Math.floor(y0+j*th/18),Math.ceil(tw/32)+1,Math.ceil(th/18)+1)}lg.strokeStyle='#080508';lg.lineWidth=X*.012;lg.strokeRect(x0,y0,tw,th);
+ {const c=mainColour(),k=Math.hypot(c[0]-mc[0],c[1]-mc[1],c[2]-mc[2])>90?.35:.15;mc=mc.map((v,i)=>v+(c[i]-v)*k)}
+ $('sw').style.background=`rgb(${average().map(Math.round)})`;push(now)}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
